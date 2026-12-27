@@ -899,7 +899,7 @@ async function callAnthropic(headers: Record<string, string>, body: AiRequestBod
     body: JSON.stringify(buildAnthropicBody({ ...body, model }, stream)),
   });
   let resp = await attempt(body.model);
-  if (resp.status === 429 && body.model !== FALLBACK_MODEL) {
+  if (resp.status === 429 && body.model !== FALLBACK_MODEL && body.config?.fallback !== false) {
     console.warn(`Anthropic 429 on ${body.model}, retrying with ${FALLBACK_MODEL}`);
     resp = await attempt(FALLBACK_MODEL);
   }
@@ -908,7 +908,8 @@ async function callAnthropic(headers: Record<string, string>, body: AiRequestBod
 
 interface AiRequestBody {
   model: string;
-  prompt: string;
+  // Text, or Messages API content blocks (text + images); handed over unchanged.
+  prompt: string | Record<string, unknown>[];
   systemInstruction?: string;
   // Mark the system instruction as a prompt-cache breakpoint. Used for the
   // answer prompt, whose system part (candidate documents + briefing) is
@@ -916,7 +917,9 @@ interface AiRequestBody {
   cacheSystem?: boolean;
   // `thinking: false` turns extended thinking off: live translation needs the
   // first token as early as possible and gains nothing from deliberation.
-  config?: { maxOutputTokens?: number; effort?: 'low' | 'medium' | 'high'; thinking?: boolean };
+  config?: { maxOutputTokens?: number; effort?: 'low' | 'medium' | 'high'; thinking?: boolean;
+    // `fallback: false`: answer 429 instead of silently using the fast model.
+    fallback?: boolean };
 }
 
 function anthropicHeaders(env: Env): Record<string, string> | null {
@@ -1015,7 +1018,8 @@ async function claudeGenerate(request: Request, env: Env): Promise<Response> {
     .filter((b: any) => b.type === 'text')
     .map((b: any) => b.text)
     .join('');
-  return jsonResponse({ text, stop_reason: data.stop_reason });
+  // `model` is who really answered: after a 429 it is the fallback, not the requested one.
+  return jsonResponse({ text, stop_reason: data.stop_reason, model: data.model, usage: data.usage });
 }
 
 // POST /api/ai/stream — streaming Claude proxy, re-emitted as `data: {"text"}` SSE
